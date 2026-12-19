@@ -1,0 +1,218 @@
+#include <BLEDevice.h>
+#include <BLEScan.h>
+#include <BLEAdvertisedDevice.h>
+
+// --- Program State (Idle on boot until "program run") ---
+bool programRunning = false;
+
+// --- Servo (Calibrated 600-2500 us) ---
+const int servoPin = 13;
+const int minUs = 600;
+const int maxUs = 2500;
+const int pwmFreq = 50;
+const int pwmResolution = 16;
+
+const int angleMean = 90;               // Mean / rest position on boot & stop
+const int angleInRange = 170;            // Target when InRange == 1
+const int angleOutRange = 10;          // Target when InRange == 0 or 10s dropout
+
+// --- Range Thresholds (Kept at -85 / -88 dBm) ---
+const int inRangeRSSI = -85;
+const int outRangeRSSI = -88;
+const unsigned long outOfRangeTimeoutMs = 10000; // 10s no-packet -> 120 deg
+const unsigned long cooldownMs = 15000;
+
+const int winSize = 5;
+int rssiWindow[5] = {-127, -127, -127, -127, -127};
+int winIdx = 0;
+int winCount = 0;
+
+bool inRangeActive = false;
+bool prevInRange = false;
+bool armed = true;
+bool dropoutMovedTo120 = false;
+unsigned long lastWatchSeen = 0;
+unsigned long lastTriggerMs = 0;
+
+volatile int pendingServoAngle = -1;
+
+String serialCmdBuf = "";
+BLEScan* pBLEScan = nullptr;
+
+int medianRSSI() {
+  int n = (winCount < winSize) ? winCount : winSize;
+  int buf[5];
+  for (int i = 0; i < n; i++) buf[i] = rssiWindow[i];
+  for (int i = 0; i < n - 1; i++) {
+    for (int j = i + 1; j < n; j++) {
+      if (buf[j] < buf[i]) {
+        int t = buf[i];
+        buf[i] = buf[j];
+        buf[j] = t;
+      }
+    }
+  }
+  return buf[n / 2];
+}
+
+void moveServo(int angle) {
+  angle = constrain(angle, 0, 180);
+  int pulseUs = map(angle, 0, 180, minUs, maxUs);
+  uint32_t maxDuty = (1UL << pwmResolution) - 1; // 65535 for 16-bit
+  uint32_t periodUs = 1000000UL / pwmFreq;      // 20000 us at 50 Hz
+  uint32_t duty = (uint32_t)(((uint64_t)pulseUs * maxDuty) / periodUs);
+
+  ledcAttach(servoPin, pwmFreq, pwmResolution);
+  ledcWrite(servoPin, duty);
+  delay(800);
+  ledcDetach(servoPin);
+
+  Serial.printf("SERVO -> %d deg (%d us)\n", angle, pulseUs);
+}
+
+void resetScanState() {
+  winIdx = 0;
+  winCount = 0;
+  for (int i = 0; i < winSize; i++) rssiWindow[i] = -127;
+  inRangeActive = false;
+  prevInRange = false;
+  armed = true;
+  dropoutMovedTo120 = false;
+  lastWatchSeen = 0;
+  pendingServoAngle = -1;
+}
+
+void evaluateInRangeTransition() {
+  unsigned long now = millis();
+  if (!prevInRange && inRangeActive) {
+    if (now - lastTriggerMs >= cooldownMs) {
+      lastTriggerMs = now;
+      if (programRunning) pendingServoAngle = angleInRange; // 65 deg
+    }
+  } else if (prevInRange && !inRangeActive) {
+    if (now - lastTriggerMs >= cooldownMs) {
+      lastTriggerMs = now;
+      if (programRunning) pendingServoAngle = angleOutRange; // 120 deg
+    }
+  }
+  prevInRange = inRangeActive;
+}
+
+void handleSerialCommands() {
+  while (Serial.available() > 0) {
+    char c = (char)Serial.read();
+    if (c == '\r') continue;
+    if (c == '\n') {
+      serialCmdBuf.trim();
+      serialCmdBuf.toLowerCase();
+
+      if (serialCmdBuf == "program run") {
+        resetScanState();
+        programRunning = true;
+        Serial.println("PROGRAM: RUN");
+      } else if (serialCmdBuf == "program stop") {
+        programRunning = false;
+        if (pBLEScan != nullptr) {
+          pBLEScan->stop();
+        }
+        resetScanState();
+        moveServo(angleMean); // Return to 90 deg mean on stop
+        Serial.println("PROGRAM: STOP");
+      }
+      serialCmdBuf = "";
+    } else {
+      serialCmdBuf += c;
+    }
+  }
+}
+
+class ExitServoCallback : public BLEAdvertisedDeviceCallbacks {
+  void onResult(BLEAdvertisedDevice dev) {
+    if (!programRunning) return;
+    if (!dev.haveManufacturerData()) return;
+
+    String addr = dev.getAddress().toString().c_str();
+    addr.toLowerCase();
+    if (addr == "98:06:3c:28:ce:5f") return; // Stationary Samsung TV
+
+    String mfg = dev.getManufacturerData();
+    if (mfg.length() >= 2 && (uint8_t)mfg[0] == 0x75 && (uint8_t)mfg[1] == 0x00) {
+      int rssi = dev.getRSSI();
+      lastWatchSeen = millis();
+      dropoutMovedTo120 = false;
+
+      rssiWindow[winIdx] = rssi;
+      winIdx = (winIdx + 1) % winSize;
+      if (winCount < winSize) winCount++;
+
+      int med = medianRSSI();
+
+      if (med <= outRangeRSSI) {
+        armed = true;
+        inRangeActive = false;
+      } else if (armed && winCount >= 3 && med >= inRangeRSSI) {
+        inRangeActive = true;
+      }
+
+      evaluateInRangeTransition();
+
+      Serial.printf("Raw: %d dBm | Med5: %d dBm | Armed: %d | InRange: %d | MAC: %s\n",
+                    rssi, med, armed ? 1 : 0, inRangeActive ? 1 : 0, addr.c_str());
+    }
+  }
+};
+
+void setup() {
+  Serial.begin(115200);
+  delay(500);
+
+  moveServo(angleMean); // Park at 90 deg mean on boot
+
+  BLEDevice::init("");
+  pBLEScan = BLEDevice::getScan();
+  pBLEScan->setAdvertisedDeviceCallbacks(new ExitServoCallback());
+  pBLEScan->setActiveScan(false);
+  pBLEScan->setInterval(100);
+  pBLEScan->setWindow(99);
+
+  Serial.println("IDLE: Send 'program run' to start BLE scan and servo control.");
+}
+
+void loop() {
+  handleSerialCommands();
+
+  if (!programRunning) {
+    delay(100);
+    return;
+  }
+
+  pBLEScan->start(2, false);
+  pBLEScan->clearResults();
+
+  handleSerialCommands();
+  if (!programRunning) return;
+
+  unsigned long now = millis();
+  if (lastWatchSeen > 0 && (now - lastWatchSeen >= outOfRangeTimeoutMs)) {
+    inRangeActive = false;
+    prevInRange = false;
+    armed = true;
+    winCount = 0;
+
+    if (!dropoutMovedTo120) {
+      dropoutMovedTo120 = true;
+      Serial.println("DROPOUT (>10s no packet) -> SERVO 120 deg");
+      if (programRunning) pendingServoAngle = angleOutRange; // 120 deg
+    }
+  }
+
+  if (pendingServoAngle >= 0 && programRunning) {
+    int angle = pendingServoAngle;
+    pendingServoAngle = -1;
+    moveServo(angle);
+  } else {
+    pendingServoAngle = -1;
+  }
+
+  delay(50);
+}
