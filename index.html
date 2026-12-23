@@ -1,0 +1,1395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BLE RSSI Spatial Analysis Dashboard (11'×11' Room)</title>
+  <!-- Load Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Load Inter font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'media',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    /* Custom styling for responsive canvas & crisp UI */
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    .canvas-container {
+      position: relative;
+      width: 100%;
+      height: 460px;
+    }
+    @media (max-width: 640px) {
+      .canvas-container {
+        height: 360px;
+      }
+    }
+    canvas#rssiCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: manipulation;
+    }
+    /* Custom scrollbar for tables on small screens */
+    .table-wrap {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen antialiased selection:bg-indigo-500/20">
+  <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6">
+    <!-- Top Header -->
+    <header class="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 sm:p-6 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div class="space-y-1">
+        <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/60">
+          <span>2.4 GHz BLE Spatial Study</span>
+          <span>•</span>
+          <span>11'×11' Room (s1–s9)</span>
+        </div>
+        <h1 class="text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+          BLE RSSI Reciprocal Room Analysis
+        </h1>
+        <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+          Comparing <strong class="font-semibold text-slate-800 dark:text-slate-200">Watch Fixed (at s3)</strong> vs. <strong class="font-semibold text-slate-800 dark:text-slate-200">ESP32 Fixed (at s1)</strong> with perpendicular dB gap lines, trendlines, and Pearson correlations.
+        </p>
+      </div>
+
+      <!-- Quick Focus Buttons -->
+      <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Spot Focus Presets">
+        <button id="btnAllSpots" type="button" onclick="setFocusMode('all')" class="focus-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer">
+          All Spots
+        </button>
+        <button id="btnS4vsS9" type="button" onclick="setFocusMode('s4_vs_s9')" class="focus-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer">
+          s4 vs s9
+        </button>
+        <button id="btnS4Only" type="button" onclick="setFocusMode('s4')" class="focus-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer">
+          s4 Only
+        </button>
+        <button id="btnS9Only" type="button" onclick="setFocusMode('s9')" class="focus-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer">
+          s9 Only
+        </button>
+      </div>
+    </header>
+
+    <!-- Spot Selector Strip (s1 - s9) -->
+    <section class="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 shadow-sm">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div class="text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 flex items-center gap-2">
+          <span>Click or tap a spot to inspect:</span>
+          <span id="activeFocusBadge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-200">
+            All Spots
+          </span>
+        </div>
+        <div id="spotButtonsContainer" class="flex flex-wrap gap-1.5 sm:gap-2">
+          <!-- Populated dynamically via JS -->
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Chart + Controls Grid -->
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+      <!-- Main Graph Card -->
+      <section class="xl:col-span-8 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 sm:p-6 shadow-sm flex flex-col justify-between space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+              Signal Strength (dBm) & Perpendicular Gap Lines Across s1–s9
+            </h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">
+              Hover or tap any spot to view exact RSSI readings and vertical dB differences.
+            </p>
+          </div>
+          <div class="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <span class="inline-block w-3 h-3 rounded-full bg-purple-600"></span> Mean Gap
+            <span class="inline-block w-3 h-0.5 border-t-2 border-dashed border-emerald-600 ml-1"></span> med5 Gap
+          </div>
+        </div>
+
+        <!-- Series & Overlay Toggles -->
+        <div class="flex flex-wrap items-center gap-2 pt-1 pb-2 border-b border-slate-100 dark:border-slate-800">
+          <!-- Watch Fixed Mean (Blue) -->
+          <button type="button" id="toggle-wf_mean" onclick="toggleSeries('wf_mean')" class="series-toggle inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">
+            <span class="w-3 h-3 rounded-full bg-[#2563eb] shrink-0"></span>
+            <span>Watch Fixed Mean</span>
+          </button>
+          <!-- Watch Fixed med5 (Cyan) -->
+          <button type="button" id="toggle-wf_med5" onclick="toggleSeries('wf_med5')" class="series-toggle inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">
+            <span class="w-3 h-3 rounded-full bg-[#06b6d4] shrink-0"></span>
+            <span>Watch Fixed med5</span>
+          </button>
+          <!-- ESP32 Fixed Mean (Red) -->
+          <button type="button" id="toggle-ef_mean" onclick="toggleSeries('ef_mean')" class="series-toggle inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">
+            <span class="w-3 h-3 rounded-full bg-[#dc2626] shrink-0"></span>
+            <span>ESP32 Fixed Mean</span>
+          </button>
+          <!-- ESP32 Fixed med5 (Orange) -->
+          <button type="button" id="toggle-ef_med5" onclick="toggleSeries('ef_med5')" class="series-toggle inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">
+            <span class="w-3 h-3 rounded-full bg-[#f97316] shrink-0"></span>
+            <span>ESP32 Fixed med5</span>
+          </button>
+
+          <span class="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-1 hidden sm:inline-block"></span>
+
+          <!-- Trendlines Toggle -->
+          <button type="button" id="toggle-trendlines" onclick="toggleOverlay('trendlines')" class="overlay-toggle inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">
+            <span>Linear Trendlines</span>
+          </button>
+          <!-- Perpendicular Gap Lines Toggle -->
+          <button type="button" id="toggle-gaps" onclick="toggleOverlay('gaps')" class="overlay-toggle inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">
+            <span>Perpendicular Gaps</span>
+          </button>
+          <!-- Gap Labels Toggle -->
+          <button type="button" id="toggle-labels" onclick="toggleOverlay('labels')" class="overlay-toggle inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer">
+            <span>Gap Labels</span>
+          </button>
+        </div>
+
+        <!-- Canvas Wrapper with Live Hover/Selected Tooltip -->
+        <div class="canvas-container rounded-xl bg-slate-50/70 dark:bg-slate-950/60 border border-slate-200/70 dark:border-slate-800/80 overflow-hidden">
+          <canvas id="rssiCanvas"></canvas>
+          <div id="chartTooltip" class="pointer-events-none hidden absolute z-20 max-w-xs rounded-xl bg-slate-900/95 dark:bg-slate-800/95 text-white text-xs p-3 shadow-xl border border-slate-700/80 backdrop-blur-sm transition-opacity duration-100"></div>
+        </div>
+
+        <!-- Trendline Equations Footer -->
+        <div id="trendlineEquationsBar" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs bg-slate-50 dark:bg-slate-950/50 border border-slate-200/60 dark:border-slate-800 rounded-xl p-3">
+          <!-- Populated via JS -->
+        </div>
+      </section>
+
+      <!-- Right Column: s4 vs s9 Deep Dive & Spot Inspector -->
+      <aside class="xl:col-span-4 space-y-6">
+        <!-- s4 vs s9 Comparison Card -->
+        <section class="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+              Focus Comparison: <span class="text-purple-600 dark:text-purple-400">s4</span> vs <span class="text-emerald-600 dark:text-emerald-400">s9</span>
+            </h2>
+            <span class="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+              s4 Null Anomaly
+            </span>
+          </div>
+
+          <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+            At <strong class="text-slate-800 dark:text-slate-200">s4</strong> (watch charging spot), the signal flips from peak strength in Watch Fixed (<code class="font-mono">-62.0 dBm</code> med5) to a deep null in ESP32 Fixed (<code class="font-mono">-91.0 dBm</code> med5), creating a gap roughly <strong class="text-purple-600 dark:text-purple-400">3.5× larger</strong> than at <strong class="text-emerald-600 dark:text-emerald-400">s9</strong>.
+          </p>
+
+          <div class="grid grid-cols-2 gap-3" id="s4VsS9Cards">
+            <!-- Populated via JS -->
+          </div>
+        </section>
+
+        <!-- Active Spot / Hover Inspector Card -->
+        <section id="spotInspectorCard" class="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+              Spot Inspector: <span id="inspectorSpotName" class="text-indigo-600 dark:text-indigo-400">s4</span>
+            </h3>
+            <span id="inspectorModeTag" class="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Selected Spot
+            </span>
+          </div>
+          <div id="inspectorMetrics" class="space-y-2 text-xs sm:text-sm">
+            <!-- Populated via JS -->
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <!-- Bottom Analytics Grid: Correlation Matrix & Regression Summary -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Pearson Correlation Matrix (4x4) -->
+      <section class="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+            4×4 Pearson Correlation Matrix (r)
+          </h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Positive values indicate co-movement; negative values show spatial inversion between setups.
+          </p>
+        </div>
+        <div class="table-wrap">
+          <table id="correlationMatrixTable" class="w-full text-xs sm:text-sm border-collapse">
+            <!-- Populated via JS -->
+          </table>
+        </div>
+      </section>
+
+      <!-- Pairwise Regression & Linear Trendline Summary -->
+      <section class="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+            Cross-Setup Correlation & Linear Regression
+          </h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Ordinary least squares regression comparing Watch Fixed (X) against ESP32 Fixed (Y) across all 9 spots.
+          </p>
+        </div>
+        <div class="table-wrap">
+          <table id="regressionSummaryTable" class="w-full text-xs sm:text-sm border-collapse">
+            <!-- Populated via JS -->
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- Full Spot-by-Spot Data Table -->
+    <section class="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+            Complete Spot-by-Spot Dataset & Perpendicular Gaps (s1–s9)
+          </h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Click any row to focus that spot on the graph and inspect its perpendicular dB gaps.
+          </p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table id="fullDatasetTable" class="w-full text-xs sm:text-sm border-collapse">
+          <!-- Populated via JS -->
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    /**
+     * =========================================================================
+     * BLE RSSI Spatial Analysis Dashboard - Application State & Exact Dataset
+     * =========================================================================
+     */
+    const SPOTS = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'];
+
+    const RAW_DATA = {
+      wf_mean: [-86.4, -86.7, -84.2, -65.3, -71.9, -85.2, -86.5, -81.3, -80.5],
+      wf_med5: [-86.0, -85.5, -82.0, -62.0, -71.0, -84.0, -86.5, -78.0, -80.0],
+      ef_mean: [-65.7, -77.8, -78.1, -90.5, -79.0, -72.8, -80.3, -79.8, -87.7],
+      ef_med5: [-68.0, -76.0, -76.0, -91.0, -76.0, -70.0, -81.0, -79.0, -88.0]
+    };
+
+    const SERIES_CONFIG = [
+      {
+        key: 'wf_mean',
+        label: 'Watch Fixed Mean',
+        shortLabel: 'WF Mean',
+        color: '#2563eb', // Blue
+        dash: [],
+        spotTrendColor: 'rgba(37, 99, 235, 0.55)'
+      },
+      {
+        key: 'wf_med5',
+        label: 'Watch Fixed med5',
+        shortLabel: 'WF med5',
+        color: '#06b6d4', // Cyan
+        dash: [],
+        spotTrendColor: 'rgba(6, 182, 212, 0.55)'
+      },
+      {
+        key: 'ef_mean',
+        label: 'ESP32 Fixed Mean',
+        shortLabel: 'EF Mean',
+        color: '#dc2626', // Red
+        dash: [],
+        spotTrendColor: 'rgba(220, 38, 38, 0.55)'
+      },
+      {
+        key: 'ef_med5',
+        label: 'ESP32 Fixed med5',
+        shortLabel: 'EF med5',
+        color: '#f97316', // Orange
+        dash: [],
+        spotTrendColor: 'rgba(249, 115, 22, 0.55)'
+      }
+    ];
+
+    // Interactive Dashboard State
+    const state = {
+      visibleSeries: {
+        wf_mean: true,
+        wf_med5: true,
+        ef_mean: true,
+        ef_med5: true
+      },
+      showTrendlines: true,
+      showGaps: true,
+      showLabels: true,
+      focusMode: 'all',       // 'all' | 's4_vs_s9' | 's4' | 's9'
+      selectedSpotIndex: 3,   // Default to s4 (index 3)
+      hoveredSpotIndex: null, // Index 0..8 when hovering/touching
+      pointHitboxes: []       // Stores canvas coordinates for hit detection
+    };
+
+    /**
+     * =========================================================================
+     * Statistical & Perpendicular Gap Calculations
+     * =========================================================================
+     */
+
+    /**
+     * Computes perpendicular dB differences for every spot i (0..8).
+     * Positive signed gap means Watch Fixed > ESP32 Fixed (stronger in Watch Fixed).
+     * Negative signed gap means Watch Fixed < ESP32 Fixed (stronger in ESP32 Fixed).
+     */
+    function computeSpotGaps() {
+      return SPOTS.map((spot, idx) => {
+        const wfMean = RAW_DATA.wf_mean[idx];
+        const efMean = RAW_DATA.ef_mean[idx];
+        const wfMed5 = RAW_DATA.wf_med5[idx];
+        const efMed5 = RAW_DATA.ef_med5[idx];
+
+        const meanDiffSigned = Number((wfMean - efMean).toFixed(1));
+        const meanGapAbs = Number(Math.abs(wfMean - efMean).toFixed(1));
+
+        const med5DiffSigned = Number((wfMed5 - efMed5).toFixed(1));
+        const med5GapAbs = Number(Math.abs(wfMed5 - efMed5).toFixed(1));
+
+        return {
+          index: idx,
+          spot,
+          wfMean,
+          wfMed5,
+          efMean,
+          efMed5,
+          meanDiffSigned,
+          meanGapAbs,
+          med5DiffSigned,
+          med5GapAbs
+        };
+      });
+    }
+
+    /**
+     * Computes Pearson correlation coefficient r between two numeric arrays.
+     */
+    function pearsonCorrelation(xs, ys) {
+      const n = xs.length;
+      if (n !== ys.length || n === 0) return 0;
+
+      const meanX = xs.reduce((acc, v) => acc + v, 0) / n;
+      const meanY = ys.reduce((acc, v) => acc + v, 0) / n;
+
+      let num = 0;
+      let denX = 0;
+      let denY = 0;
+
+      for (let i = 0; i < n; i++) {
+        const dx = xs[i] - meanX;
+        const dy = ys[i] - meanY;
+        num += dx * dy;
+        denX += dx * dx;
+        denY += dy * dy;
+      }
+
+      const denom = Math.sqrt(denX * denY);
+      return denom === 0 ? 0 : num / denom;
+    }
+
+    /**
+     * Computes ordinary least squares linear regression: y = slope * x + intercept
+     */
+    function linearRegression(xs, ys) {
+      const n = xs.length;
+      const meanX = xs.reduce((acc, v) => acc + v, 0) / n;
+      const meanY = ys.reduce((acc, v) => acc + v, 0) / n;
+
+      let num = 0;
+      let den = 0;
+      for (let i = 0; i < n; i++) {
+        num += (xs[i] - meanX) * (ys[i] - meanY);
+        den += (xs[i] - meanX) * (xs[i] - meanX);
+      }
+
+      const slope = den === 0 ? 0 : num / den;
+      const intercept = meanY - slope * meanX;
+      const r = pearsonCorrelation(xs, ys);
+      const r2 = r * r;
+
+      return { slope, intercept, r, r2 };
+    }
+
+    /**
+     * Determines whether a spot index is highlighted or dimmed based on focusMode.
+     */
+    function isSpotHighlighted(idx) {
+      const spot = SPOTS[idx];
+      if (state.focusMode === 'all') return true;
+      if (state.focusMode === 's4_vs_s9') return spot === 's4' || spot === 's9';
+      if (state.focusMode === 's4') return spot === 's4';
+      if (state.focusMode === 's9') return spot === 's9';
+      return true;
+    }
+
+    function isGapVisibleForSpot(idx) {
+      if (!state.showGaps) return false;
+      if (state.focusMode === 'all') return true;
+      return isSpotHighlighted(idx);
+    }
+
+    function isGapLabelVisibleForSpot(idx) {
+      if (!state.showLabels) return false;
+      if (state.focusMode === 'all') return true;
+      return isSpotHighlighted(idx);
+    }
+
+    /**
+     * =========================================================================
+     * Interactive Canvas Rendering Engine
+     * =========================================================================
+     */
+    function drawChart() {
+      const canvas = document.getElementById('rssiCanvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+
+      const width = Math.max(300, rect.width);
+      const height = Math.max(260, rect.height);
+
+      if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+      }
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+
+      const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const textColor = isDark ? '#cbd5e1' : '#334155';
+      const mutedTextColor = isDark ? '#94a3b8' : '#64748b';
+      const gridColor = isDark ? 'rgba(148, 163, 184, 0.14)' : 'rgba(100, 116, 139, 0.16)';
+      const axisColor = isDark ? 'rgba(148, 163, 184, 0.35)' : 'rgba(71, 85, 105, 0.35)';
+
+      // Chart margins
+      const padLeft = width < 480 ? 46 : 60;
+      const padRight = width < 480 ? 16 : 28;
+      const padTop = 26;
+      const padBottom = width < 480 ? 48 : 54;
+
+      const plotW = Math.max(100, width - padLeft - padRight);
+      const plotH = Math.max(100, height - padTop - padBottom);
+
+      // Fixed dBm domain with comfortable breathing room (-95 dBm to -58 dBm)
+      const minDbm = -95;
+      const maxDbm = -58;
+
+      const xForSpot = (idx) => {
+        if (SPOTS.length <= 1) return padLeft + plotW / 2;
+        return padLeft + (idx / (SPOTS.length - 1)) * plotW;
+      };
+
+      const yForDbm = (dbm) => {
+        const clamped = Math.max(minDbm, Math.min(maxDbm, dbm));
+        const ratio = (clamped - minDbm) / (maxDbm - minDbm);
+        return padTop + plotH - ratio * plotH;
+      };
+
+      // Clear background
+      ctx.clearRect(0, 0, width, height);
+
+      // Highlight vertical focus bands for s4 and s9 if in focus modes or hovered
+      SPOTS.forEach((spot, idx) => {
+        const cx = xForSpot(idx);
+        const colWidth = plotW / (SPOTS.length - 1);
+        const bandW = Math.min(colWidth * 0.72, 64);
+
+        const isFocused =
+          (state.focusMode === 's4_vs_s9' && (spot === 's4' || spot === 's9')) ||
+          (state.focusMode === 's4' && spot === 's4') ||
+          (state.focusMode === 's9' && spot === 's9');
+
+        const isHovered = state.hoveredSpotIndex === idx;
+        const isSelected = state.selectedSpotIndex === idx;
+
+        if (isFocused) {
+          ctx.save();
+          ctx.fillStyle =
+            spot === 's4'
+              ? isDark ? 'rgba(168, 85, 247, 0.14)' : 'rgba(147, 51, 234, 0.09)'
+              : isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(5, 150, 105, 0.09)';
+          ctx.fillRect(cx - bandW / 2, padTop, bandW, plotH);
+          ctx.restore();
+        } else if (isHovered || isSelected) {
+          ctx.save();
+          ctx.fillStyle = isDark ? 'rgba(99, 102, 241, 0.12)' : 'rgba(79, 70, 229, 0.07)';
+          ctx.fillRect(cx - bandW * 0.45, padTop, bandW * 0.9, plotH);
+          ctx.restore();
+        }
+      });
+
+      // Horizontal grid lines & Y-axis dBm ticks every 5 dB
+      ctx.font = `${width < 480 ? 10 : 11}px Inter, sans-serif`;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+
+      for (let dbm = -95; dbm <= -60; dbm += 5) {
+        const y = yForDbm(dbm);
+        ctx.strokeStyle = gridColor;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(padLeft, y);
+        ctx.lineTo(padLeft + plotW, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = mutedTextColor;
+        ctx.fillText(`${dbm}`, padLeft - 8, y);
+      }
+
+      // Y-Axis label
+      ctx.save();
+      ctx.translate(14, padTop + plotH / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = textColor;
+      ctx.font = `600 ${width < 480 ? 11 : 12}px Inter, sans-serif`;
+      ctx.fillText('Signal Strength (dBm)', 0, 0);
+      ctx.restore();
+
+      // Vertical grid lines & X-axis spot labels
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      SPOTS.forEach((spot, idx) => {
+        const x = xForSpot(idx);
+        ctx.strokeStyle = gridColor;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x, padTop);
+        ctx.lineTo(x, padTop + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const highlighted = isSpotHighlighted(idx);
+        const isSelected = state.selectedSpotIndex === idx;
+        ctx.fillStyle = isSelected
+          ? (isDark ? '#a5b4fc' : '#4338ca')
+          : highlighted
+            ? textColor
+            : mutedTextColor;
+        ctx.font = `${isSelected || spot === 's4' || spot === 's9' ? 700 : 500} ${width < 480 ? 11 : 12}px Inter, sans-serif`;
+        ctx.fillText(spot, x, padTop + plotH + 8);
+      });
+
+      // X-Axis title
+      ctx.fillStyle = textColor;
+      ctx.font = `600 ${width < 480 ? 11 : 12}px Inter, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText('Spatial Spot (s1–s9)', padLeft + plotW / 2, height - 2);
+
+      // Axes border lines
+      ctx.strokeStyle = axisColor;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(padLeft, padTop);
+      ctx.lineTo(padLeft, padTop + plotH);
+      ctx.lineTo(padLeft + plotW, padTop + plotH);
+      ctx.stroke();
+
+      /**
+       * Draw Perpendicular Vertical Gap Lines connecting Watch Fixed and ESP32 Fixed
+       * at each spot (both Mean pair and med5 pair).
+       */
+      const spotGaps = computeSpotGaps();
+      state.pointHitboxes = [];
+
+      spotGaps.forEach((g, idx) => {
+        const xCenter = xForSpot(idx);
+        const dimFactor = isSpotHighlighted(idx) ? 1.0 : 0.22;
+
+        if (isGapVisibleForSpot(idx)) {
+          // 1. Mean perpendicular line (Watch Fixed Mean vs ESP32 Fixed Mean)
+          if (state.visibleSeries.wf_mean && state.visibleSeries.ef_mean) {
+            const y1 = yForDbm(g.wfMean);
+            const y2 = yForDbm(g.efMean);
+            const isFocusSpot = g.spot === 's4' || g.spot === 's9';
+            const xMean = xCenter - (isFocusSpot ? 7 : 5);
+
+            ctx.save();
+            ctx.globalAlpha = dimFactor;
+            ctx.strokeStyle = isFocusSpot
+              ? '#7e22ce' // Highlighted purple for s4 & s9
+              : isDark ? 'rgba(192, 132, 252, 0.65)' : 'rgba(107, 114, 128, 0.65)';
+            ctx.lineWidth = isFocusSpot ? 3 : 1.8;
+            ctx.beginPath();
+            ctx.moveTo(xMean, y1);
+            ctx.lineTo(xMean, y2);
+            ctx.stroke();
+
+            // Small horizontal tick caps at both ends to emphasize perpendicularity
+            const tickW = isFocusSpot ? 5 : 3.5;
+            ctx.beginPath();
+            ctx.moveTo(xMean - tickW, y1);
+            ctx.lineTo(xMean + tickW, y1);
+            ctx.moveTo(xMean - tickW, y2);
+            ctx.lineTo(xMean + tickW, y2);
+            ctx.stroke();
+
+            // Gap label badge for Mean
+            if (isGapLabelVisibleForSpot(idx)) {
+              const midY = (y1 + y2) / 2;
+              const labelText = `${g.meanGapAbs.toFixed(1)}`;
+              ctx.font = `${isFocusSpot ? 700 : 600} 10px Inter, sans-serif`;
+              const textW = ctx.measureText(labelText).width + 8;
+              const badgeH = 16;
+              const badgeX = xMean - textW - 4;
+              const badgeY = midY - badgeH / 2;
+
+              ctx.fillStyle = isFocusSpot
+                ? (isDark ? '#2e1065' : '#f3e8ff')
+                : (isDark ? '#1e293b' : '#ffffff');
+              ctx.strokeStyle = isFocusSpot
+                ? '#9333ea'
+                : (isDark ? '#475569' : '#cbd5e1');
+              ctx.lineWidth = 1;
+
+              roundRect(ctx, badgeX, badgeY, textW, badgeH, 4);
+              ctx.fill();
+              ctx.stroke();
+
+              ctx.fillStyle = isFocusSpot
+                ? (isDark ? '#e9d5ff' : '#6b21a8')
+                : textColor;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(labelText, badgeX + textW / 2, midY + 0.5);
+            }
+            ctx.restore();
+          }
+
+          // 2. med5 perpendicular line (Watch Fixed med5 vs ESP32 Fixed med5)
+          if (state.visibleSeries.wf_med5 && state.visibleSeries.ef_med5) {
+            const y1 = yForDbm(g.wfMed5);
+            const y2 = yForDbm(g.efMed5);
+            const isFocusSpot = g.spot === 's4' || g.spot === 's9';
+            const xMed5 = xCenter + (isFocusSpot ? 7 : 5);
+
+            ctx.save();
+            ctx.globalAlpha = dimFactor;
+            ctx.strokeStyle = isFocusSpot
+              ? '#059669' // Highlighted emerald/green for s4 & s9
+              : isDark ? 'rgba(52, 211, 153, 0.6)' : 'rgba(100, 116, 139, 0.55)';
+            ctx.lineWidth = isFocusSpot ? 3 : 1.7;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(xMed5, y1);
+            ctx.lineTo(xMed5, y2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Tick caps
+            const tickW = isFocusSpot ? 5 : 3.5;
+            ctx.beginPath();
+            ctx.moveTo(xMed5 - tickW, y1);
+            ctx.lineTo(xMed5 + tickW, y1);
+            ctx.moveTo(xMed5 - tickW, y2);
+            ctx.lineTo(xMed5 + tickW, y2);
+            ctx.stroke();
+
+            // Gap label badge for med5
+            if (isGapLabelVisibleForSpot(idx)) {
+              const midY = (y1 + y2) / 2;
+              const labelText = `${g.med5GapAbs.toFixed(1)}`;
+              ctx.font = `${isFocusSpot ? 700 : 600} 10px Inter, sans-serif`;
+              const textW = ctx.measureText(labelText).width + 8;
+              const badgeH = 16;
+              const badgeX = xMed5 + 4;
+              const badgeY = midY - badgeH / 2;
+
+              ctx.fillStyle = isFocusSpot
+                ? (isDark ? '#064e3b' : '#ecfdf5')
+                : (isDark ? '#1e293b' : '#ffffff');
+              ctx.strokeStyle = isFocusSpot
+                ? '#10b981'
+                : (isDark ? '#475569' : '#cbd5e1');
+              ctx.lineWidth = 1;
+
+              roundRect(ctx, badgeX, badgeY, textW, badgeH, 4);
+              ctx.fill();
+              ctx.stroke();
+
+              ctx.fillStyle = isFocusSpot
+                ? (isDark ? '#a7f3d0' : '#065f46')
+                : textColor;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(labelText, badgeX + textW / 2, midY + 0.5);
+            }
+            ctx.restore();
+          }
+        }
+      });
+
+      /**
+       * Draw Linear Trendlines Across Spots (x = 1..9) if toggled ON
+       */
+      const spotNums = SPOTS.map((_, i) => i + 1);
+      if (state.showTrendlines) {
+        SERIES_CONFIG.forEach((cfg) => {
+          if (!state.visibleSeries[cfg.key]) return;
+          const reg = linearRegression(spotNums, RAW_DATA[cfg.key]);
+          const yStartVal = reg.slope * 1 + reg.intercept;
+          const yEndVal = reg.slope * SPOTS.length + reg.intercept;
+
+          const x1 = xForSpot(0);
+          const y1 = yForDbm(yStartVal);
+          const x2 = xForSpot(SPOTS.length - 1);
+          const y2 = yForDbm(yEndVal);
+
+          ctx.save();
+          ctx.strokeStyle = cfg.color;
+          ctx.globalAlpha = 0.55;
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          ctx.restore();
+        });
+      }
+
+      /**
+       * Draw the 4 Main Data Series Lines & Points
+       */
+      SERIES_CONFIG.forEach((cfg) => {
+        if (!state.visibleSeries[cfg.key]) return;
+        const values = RAW_DATA[cfg.key];
+
+        // Line path
+        ctx.save();
+        ctx.strokeStyle = cfg.color;
+        ctx.lineWidth = 2.6;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        values.forEach((val, idx) => {
+          const x = xForSpot(idx);
+          const y = yForDbm(val);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+
+        // Data points
+        values.forEach((val, idx) => {
+          const x = xForSpot(idx);
+          const y = yForDbm(val);
+          const highlighted = isSpotHighlighted(idx);
+          const isHovered = state.hoveredSpotIndex === idx;
+          const isSelected = state.selectedSpotIndex === idx;
+
+          ctx.save();
+          ctx.globalAlpha = highlighted ? 1.0 : 0.35;
+          const radius = isHovered ? 6.5 : isSelected ? 5.8 : 4.5;
+
+          ctx.fillStyle = cfg.color;
+          ctx.beginPath();
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.lineWidth = isHovered || isSelected ? 2.5 : 1.5;
+          ctx.strokeStyle = isDark ? '#0f172a' : '#ffffff';
+          ctx.stroke();
+          ctx.restore();
+
+          state.pointHitboxes.push({
+            spotIndex: idx,
+            seriesKey: cfg.key,
+            x,
+            y,
+            val
+          });
+        });
+        ctx.restore();
+      });
+
+      ctx.restore();
+    }
+
+    /**
+     * Helper to draw a rounded rectangle on canvas context.
+     */
+    function roundRect(ctx, x, y, w, h, r) {
+      const radius = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + radius, y);
+      ctx.arcTo(x + w, y, x + w, y + h, radius);
+      ctx.arcTo(x + w, y + h, x, y + h, radius);
+      ctx.arcTo(x, y + h, x, y, radius);
+      ctx.arcTo(x, y, x + w, y, radius);
+      ctx.closePath();
+    }
+
+    /**
+     * =========================================================================
+     * UI Rendering: Controls, Focus Cards, Inspector & Correlation Tables
+     * =========================================================================
+     */
+    function renderControlsState() {
+      // Focus mode preset buttons
+      const focusMap = {
+        all: 'btnAllSpots',
+        s4_vs_s9: 'btnS4vsS9',
+        s4: 'btnS4Only',
+        s9: 'btnS9Only'
+      };
+
+      Object.entries(focusMap).forEach(([mode, btnId]) => {
+        const btn = document.getElementById(btnId);
+        if (!btn) return;
+        const active = state.focusMode === mode;
+        btn.className = active
+          ? 'focus-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer bg-indigo-600 text-white border-indigo-600 shadow-sm'
+          : 'focus-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 dark:bg-slate-800/70 dark:text-slate-200 dark:border-slate-700 dark:hover:bg-slate-800';
+      });
+
+      // Badge text
+      const badge = document.getElementById('activeFocusBadge');
+      const badgeLabels = {
+        all: 'All Spots (s1–s9)',
+        s4_vs_s9: 'Comparing s4 vs s9',
+        s4: 'Focused on s4 (Null Zone)',
+        s9: 'Focused on s9'
+      };
+      if (badge) badge.textContent = badgeLabels[state.focusMode] || 'All Spots';
+
+      // Series toggle buttons
+      SERIES_CONFIG.forEach((cfg) => {
+        const btn = document.getElementById(`toggle-${cfg.key}`);
+        if (!btn) return;
+        const active = state.visibleSeries[cfg.key];
+        btn.className = active
+          ? 'series-toggle inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer bg-white text-slate-900 border-slate-300 shadow-xs dark:bg-slate-800 dark:text-white dark:border-slate-600'
+          : 'series-toggle inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium border transition cursor-pointer bg-slate-100/70 text-slate-400 border-slate-200/70 opacity-60 dark:bg-slate-900 dark:text-slate-500 dark:border-slate-800';
+      });
+
+      // Overlay toggles
+      const overlays = [
+        { key: 'showTrendlines', id: 'toggle-trendlines', label: 'Linear Trendlines' },
+        { key: 'showGaps', id: 'toggle-gaps', label: 'Perpendicular Gaps' },
+        { key: 'showLabels', id: 'toggle-labels', label: 'Gap Labels' }
+      ];
+      overlays.forEach((ov) => {
+        const btn = document.getElementById(ov.id);
+        if (!btn) return;
+        const active = state[ov.key];
+        btn.className = active
+          ? 'overlay-toggle inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/70 dark:text-indigo-300 dark:border-indigo-800'
+          : 'overlay-toggle inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition cursor-pointer bg-slate-50 text-slate-500 border-slate-200 dark:bg-slate-900 dark:text-slate-400 dark:border-slate-800';
+        btn.textContent = `${active ? '✓ ' : ''}${ov.label}`;
+      });
+
+      // Spot selector buttons s1 - s9
+      const container = document.getElementById('spotButtonsContainer');
+      if (container) {
+        container.innerHTML = '';
+        SPOTS.forEach((spot, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = spot;
+          const isSelected = state.selectedSpotIndex === idx;
+          const isSpecial = spot === 's4' || spot === 's9';
+
+          let cls = 'px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ';
+          if (isSelected) {
+            cls += 'bg-indigo-600 text-white border-indigo-600 shadow-xs';
+          } else if (spot === 's4') {
+            cls += 'bg-purple-50 text-purple-700 border-purple-200 hover:bg-purple-100 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800';
+          } else if (spot === 's9') {
+            cls += 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800';
+          } else {
+            cls += 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 dark:bg-slate-800/70 dark:text-slate-300 dark:border-slate-700';
+          }
+          if (!isSpecial && !isSelected && state.focusMode !== 'all' && !isSpotHighlighted(idx)) {
+            cls += ' opacity-50';
+          }
+          btn.className = cls;
+          btn.onclick = () => selectSpot(idx);
+          container.appendChild(btn);
+        });
+      }
+    }
+
+    function renderTrendlineEquations() {
+      const bar = document.getElementById('trendlineEquationsBar');
+      if (!bar) return;
+      const spotNums = SPOTS.map((_, i) => i + 1);
+
+      bar.innerHTML = SERIES_CONFIG.map((cfg) => {
+        const reg = linearRegression(spotNums, RAW_DATA[cfg.key]);
+        const sign = reg.intercept >= 0 ? '+' : '-';
+        const slopeSign = reg.slope >= 0 ? '+' : '-';
+        return `
+          <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800">
+            <span class="inline-flex items-center gap-2 font-medium text-slate-700 dark:text-slate-200">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${cfg.color}"></span>
+              <span>${cfg.label}</span>
+            </span>
+            <span class="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+              y = ${slopeSign}${Math.abs(reg.slope).toFixed(2)}x ${sign} ${Math.abs(reg.intercept).toFixed(1)} (r=${reg.r >= 0 ? '+' : ''}${reg.r.toFixed(2)})
+            </span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderS4VsS9Comparison() {
+      const container = document.getElementById('s4VsS9Cards');
+      if (!container) return;
+
+      const gaps = computeSpotGaps();
+      const s4 = gaps[3]; // index 3 -> s4
+      const s9 = gaps[8]; // index 8 -> s9
+
+      const meanRatio = (s4.meanGapAbs / (s9.meanGapAbs || 1)).toFixed(1);
+      const med5Ratio = (s4.med5GapAbs / (s9.med5GapAbs || 1)).toFixed(1);
+
+      container.innerHTML = `
+        <!-- s4 Card -->
+        <div onclick="selectSpot(3)" class="cursor-pointer rounded-xl p-3.5 border border-purple-200 dark:border-purple-800/70 bg-purple-50/60 dark:bg-purple-950/30 hover:border-purple-400 transition space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-sm font-bold text-purple-900 dark:text-purple-200">Spot s4</span>
+            <span class="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-purple-200/80 text-purple-900 dark:bg-purple-900 dark:text-purple-200">Charger</span>
+          </div>
+          <div class="text-[11px] space-y-1 text-slate-700 dark:text-slate-300">
+            <div class="flex justify-between"><span>WF Mean:</span><span class="font-mono font-semibold">${s4.wfMean.toFixed(1)} dBm</span></div>
+            <div class="flex justify-between"><span>EF Mean:</span><span class="font-mono font-semibold">${s4.efMean.toFixed(1)} dBm</span></div>
+            <div class="flex justify-between pt-1 border-t border-purple-200/70 dark:border-purple-800/60 text-purple-800 dark:text-purple-300 font-bold">
+              <span>Mean Gap:</span><span class="font-mono">${s4.meanGapAbs.toFixed(1)} dB</span>
+            </div>
+            <div class="flex justify-between text-emerald-700 dark:text-emerald-300 font-bold">
+              <span>med5 Gap:</span><span class="font-mono">${s4.med5GapAbs.toFixed(1)} dB</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- s9 Card -->
+        <div onclick="selectSpot(8)" class="cursor-pointer rounded-xl p-3.5 border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 hover:border-emerald-400 transition space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-sm font-bold text-emerald-900 dark:text-emerald-200">Spot s9</span>
+            <span class="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-emerald-200/80 text-emerald-900 dark:bg-emerald-900 dark:text-emerald-200">Corner</span>
+          </div>
+          <div class="text-[11px] space-y-1 text-slate-700 dark:text-slate-300">
+            <div class="flex justify-between"><span>WF Mean:</span><span class="font-mono font-semibold">${s9.wfMean.toFixed(1)} dBm</span></div>
+            <div class="flex justify-between"><span>EF Mean:</span><span class="font-mono font-semibold">${s9.efMean.toFixed(1)} dBm</span></div>
+            <div class="flex justify-between pt-1 border-t border-emerald-200/70 dark:border-emerald-800/60 text-purple-800 dark:text-purple-300 font-bold">
+              <span>Mean Gap:</span><span class="font-mono">${s9.meanGapAbs.toFixed(1)} dB</span>
+            </div>
+            <div class="flex justify-between text-emerald-700 dark:text-emerald-300 font-bold">
+              <span>med5 Gap:</span><span class="font-mono">${s9.med5GapAbs.toFixed(1)} dB</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Delta Summary Banner -->
+        <div class="col-span-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 p-3 flex flex-col gap-1 text-xs">
+          <div class="flex items-center justify-between">
+            <span class="text-slate-600 dark:text-slate-400">Mean Gap Difference (s4 − s9):</span>
+            <span class="font-mono font-bold text-slate-900 dark:text-white">+${(s4.meanGapAbs - s9.meanGapAbs).toFixed(1)} dB (${meanRatio}×)</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="text-slate-600 dark:text-slate-400">med5 Gap Difference (s4 − s9):</span>
+            <span class="font-mono font-bold text-slate-900 dark:text-white">+${(s4.med5GapAbs - s9.med5GapAbs).toFixed(1)} dB (${med5Ratio}×)</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSpotInspector() {
+      const idx = state.hoveredSpotIndex !== null ? state.hoveredSpotIndex : state.selectedSpotIndex;
+      const isHovering = state.hoveredSpotIndex !== null;
+      const g = computeSpotGaps()[idx];
+
+      const nameEl = document.getElementById('inspectorSpotName');
+      const tagEl = document.getElementById('inspectorModeTag');
+      const metricsEl = document.getElementById('inspectorMetrics');
+
+      if (nameEl) nameEl.textContent = g.spot;
+      if (tagEl) tagEl.textContent = isHovering ? 'Live Hover' : 'Selected Spot';
+      if (!metricsEl) return;
+
+      const meanDir = g.meanDiffSigned >= 0 ? 'Watch Fixed stronger' : 'ESP32 Fixed stronger';
+      const med5Dir = g.med5DiffSigned >= 0 ? 'Watch Fixed stronger' : 'ESP32 Fixed stronger';
+
+      metricsEl.innerHTML = `
+        <div class="grid grid-cols-2 gap-2">
+          <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/70 dark:border-slate-800">
+            <div class="text-[11px] text-blue-600 dark:text-blue-400 font-semibold">Watch Fixed Mean</div>
+            <div class="font-mono font-bold text-sm text-slate-900 dark:text-white">${g.wfMean.toFixed(1)} dBm</div>
+          </div>
+          <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/70 dark:border-slate-800">
+            <div class="text-[11px] text-cyan-600 dark:text-cyan-400 font-semibold">Watch Fixed med5</div>
+            <div class="font-mono font-bold text-sm text-slate-900 dark:text-white">${g.wfMed5.toFixed(1)} dBm</div>
+          </div>
+          <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/70 dark:border-slate-800">
+            <div class="text-[11px] text-red-600 dark:text-red-400 font-semibold">ESP32 Fixed Mean</div>
+            <div class="font-mono font-bold text-sm text-slate-900 dark:text-white">${g.efMean.toFixed(1)} dBm</div>
+          </div>
+          <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/70 dark:border-slate-800">
+            <div class="text-[11px] text-orange-600 dark:text-orange-400 font-semibold">ESP32 Fixed med5</div>
+            <div class="font-mono font-bold text-sm text-slate-900 dark:text-white">${g.efMed5.toFixed(1)} dBm</div>
+          </div>
+        </div>
+
+        <div class="p-3 rounded-xl bg-purple-50/70 dark:bg-purple-950/30 border border-purple-200/70 dark:border-purple-800/60 space-y-1 text-xs">
+          <div class="flex items-center justify-between font-semibold text-purple-900 dark:text-purple-200">
+            <span>Perpendicular Mean Gap:</span>
+            <span class="font-mono">${g.meanGapAbs.toFixed(1)} dB (${g.meanDiffSigned >= 0 ? '+' : ''}${g.meanDiffSigned.toFixed(1)})</span>
+          </div>
+          <div class="text-[11px] text-purple-700 dark:text-purple-300">${meanDir}</div>
+        </div>
+
+        <div class="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/60 space-y-1 text-xs">
+          <div class="flex items-center justify-between font-semibold text-emerald-900 dark:text-emerald-200">
+            <span>Perpendicular med5 Gap:</span>
+            <span class="font-mono">${g.med5GapAbs.toFixed(1)} dB (${g.med5DiffSigned >= 0 ? '+' : ''}${g.med5DiffSigned.toFixed(1)})</span>
+          </div>
+          <div class="text-[11px] text-emerald-700 dark:text-emerald-300">${med5Dir}</div>
+        </div>
+      `;
+    }
+
+    function renderCorrelationMatrix() {
+      const table = document.getElementById('correlationMatrixTable');
+      if (!table) return;
+
+      const keys = SERIES_CONFIG.map((c) => c.key);
+      const labels = SERIES_CONFIG.map((c) => c.shortLabel);
+
+      let html = `
+        <thead>
+          <tr class="border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
+            <th class="py-2.5 px-2 text-left font-semibold">Series</th>
+            ${labels.map((l) => `<th class="py-2.5 px-2 text-right font-semibold">${l}</th>`).join('')}
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 dark:divide-slate-800/70">
+      `;
+
+      keys.forEach((kRow, rIdx) => {
+        html += `<tr><td class="py-2.5 px-2 font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">${labels[rIdx]}</td>`;
+        keys.forEach((kCol, cIdx) => {
+          const r = rIdx === cIdx ? 1.0 : pearsonCorrelation(RAW_DATA[kRow], RAW_DATA[kCol]);
+          let cellBg = '';
+          if (rIdx === cIdx) {
+            cellBg = 'bg-slate-100/80 dark:bg-slate-800/70 font-bold text-slate-900 dark:text-white';
+          } else if (r >= 0.8) {
+            cellBg = 'bg-emerald-50/90 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 font-semibold';
+          } else if (r <= -0.5) {
+            cellBg = 'bg-rose-50/90 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 font-semibold';
+          } else {
+            cellBg = 'text-slate-700 dark:text-slate-300';
+          }
+
+          html += `<td class="py-2.5 px-2 text-right font-mono ${cellBg}">${r >= 0 && rIdx !== cIdx ? '+' : ''}${r.toFixed(4)}</td>`;
+        });
+        html += `</tr>`;
+      });
+
+      html += `</tbody>`;
+      table.innerHTML = html;
+    }
+
+    function renderRegressionSummary() {
+      const table = document.getElementById('regressionSummaryTable');
+      if (!table) return;
+
+      const pairs = [
+        { name: 'WF Mean vs. EF Mean', x: RAW_DATA.wf_mean, y: RAW_DATA.ef_mean },
+        { name: 'WF med5 vs. EF med5', x: RAW_DATA.wf_med5, y: RAW_DATA.ef_med5 },
+        { name: 'WF Mean vs. EF med5', x: RAW_DATA.wf_mean, y: RAW_DATA.ef_med5 },
+        { name: 'WF med5 vs. EF Mean', x: RAW_DATA.wf_med5, y: RAW_DATA.ef_mean },
+        { name: 'WF Mean vs. WF med5', x: RAW_DATA.wf_mean, y: RAW_DATA.wf_med5 },
+        { name: 'EF Mean vs. EF med5', x: RAW_DATA.ef_mean, y: RAW_DATA.ef_med5 }
+      ];
+
+      let html = `
+        <thead>
+          <tr class="border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
+            <th class="py-2 px-2 text-left font-semibold">Pair (X vs. Y)</th>
+            <th class="py-2 px-2 text-right font-semibold">Pearson r</th>
+            <th class="py-2 px-2 text-right font-semibold">R²</th>
+            <th class="py-2 px-2 text-left font-semibold">Regression Line</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 dark:divide-slate-800/70">
+      `;
+
+      pairs.forEach((p) => {
+        const reg = linearRegression(p.x, p.y);
+        const sign = reg.intercept >= 0 ? '+' : '-';
+        const eq = `y = ${reg.slope.toFixed(3)}x ${sign} ${Math.abs(reg.intercept).toFixed(2)}`;
+        html += `
+          <tr>
+            <td class="py-2 px-2 font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap">${p.name}</td>
+            <td class="py-2 px-2 text-right font-mono font-semibold ${reg.r < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}">
+              ${reg.r >= 0 ? '+' : ''}${reg.r.toFixed(4)}
+            </td>
+            <td class="py-2 px-2 text-right font-mono text-slate-700 dark:text-slate-300">${reg.r2.toFixed(4)}</td>
+            <td class="py-2 px-2 font-mono text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">${eq}</td>
+          </tr>
+        `;
+      });
+
+      html += `</tbody>`;
+      table.innerHTML = html;
+    }
+
+    function renderFullDatasetTable() {
+      const table = document.getElementById('fullDatasetTable');
+      if (!table) return;
+
+      const gaps = computeSpotGaps();
+
+      let html = `
+        <thead>
+          <tr class="border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 bg-slate-50/70 dark:bg-slate-950/50">
+            <th class="py-2.5 px-3 text-left font-semibold">Spot</th>
+            <th class="py-2.5 px-3 text-right font-semibold text-blue-600 dark:text-blue-400">WF Mean</th>
+            <th class="py-2.5 px-3 text-right font-semibold text-cyan-600 dark:text-cyan-400">WF med5</th>
+            <th class="py-2.5 px-3 text-right font-semibold text-red-600 dark:text-red-400">EF Mean</th>
+            <th class="py-2.5 px-3 text-right font-semibold text-orange-600 dark:text-orange-400">EF med5</th>
+            <th class="py-2.5 px-3 text-right font-semibold text-purple-700 dark:text-purple-300">Mean Gap (dB)</th>
+            <th class="py-2.5 px-3 text-right font-semibold text-emerald-700 dark:text-emerald-300">med5 Gap (dB)</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 dark:divide-slate-800/70">
+      `;
+
+      gaps.forEach((g, idx) => {
+        const isSelected = state.selectedSpotIndex === idx;
+        const isFocus = g.spot === 's4' || g.spot === 's9';
+        let rowCls = 'cursor-pointer transition ';
+        if (isSelected) {
+          rowCls += 'bg-indigo-50/80 dark:bg-indigo-950/40 font-medium';
+        } else if (isFocus) {
+          rowCls += 'bg-slate-50/60 dark:bg-slate-800/30 hover:bg-slate-100/70 dark:hover:bg-slate-800/50';
+        } else {
+          rowCls += 'hover:bg-slate-50 dark:hover:bg-slate-800/40';
+        }
+
+        html += `
+          <tr class="${rowCls}" onclick="selectSpot(${idx})">
+            <td class="py-2.5 px-3 font-bold text-slate-900 dark:text-white">
+              ${g.spot}
+              ${g.spot === 's4' ? '<span class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">s4</span>' : ''}
+              ${g.spot === 's9' ? '<span class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200">s9</span>' : ''}
+            </td>
+            <td class="py-2.5 px-3 text-right font-mono">${g.wfMean.toFixed(1)}</td>
+            <td class="py-2.5 px-3 text-right font-mono">${g.wfMed5.toFixed(1)}</td>
+            <td class="py-2.5 px-3 text-right font-mono">${g.efMean.toFixed(1)}</td>
+            <td class="py-2.5 px-3 text-right font-mono">${g.efMed5.toFixed(1)}</td>
+            <td class="py-2.5 px-3 text-right font-mono font-bold text-purple-700 dark:text-purple-300">${g.meanGapAbs.toFixed(1)}</td>
+            <td class="py-2.5 px-3 text-right font-mono font-bold text-emerald-700 dark:text-emerald-300">${g.med5GapAbs.toFixed(1)}</td>
+          </tr>
+        `;
+      });
+
+      html += `</tbody>`;
+      table.innerHTML = html;
+    }
+
+    /**
+     * =========================================================================
+     * Interactive Event Handlers & Tooltip Logic
+     * =========================================================================
+     */
+    function setFocusMode(mode) {
+      state.focusMode = mode;
+      if (mode === 's4') state.selectedSpotIndex = 3;
+      if (mode === 's9') state.selectedSpotIndex = 8;
+      refreshAll();
+    }
+
+    function selectSpot(idx) {
+      state.selectedSpotIndex = idx;
+      refreshAll();
+    }
+
+    function toggleSeries(key) {
+      state.visibleSeries[key] = !state.visibleSeries[key];
+      refreshAll();
+    }
+
+    function toggleOverlay(overlayKey) {
+      if (overlayKey === 'trendlines') state.showTrendlines = !state.showTrendlines;
+      if (overlayKey === 'gaps') state.showGaps = !state.showGaps;
+      if (overlayKey === 'labels') state.showLabels = !state.showLabels;
+      refreshAll();
+    }
+
+    function updateTooltip(clientX, clientY) {
+      const canvas = document.getElementById('rssiCanvas');
+      const tooltip = document.getElementById('chartTooltip');
+      if (!canvas || !tooltip) return;
+
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+
+      // Find nearest spot along X-axis
+      const padLeft = rect.width < 480 ? 46 : 60;
+      const padRight = rect.width < 480 ? 16 : 28;
+      const plotW = Math.max(100, rect.width - padLeft - padRight);
+
+      let nearestIdx = null;
+      let minDist = Infinity;
+
+      SPOTS.forEach((_, idx) => {
+        const sx = padLeft + (idx / (SPOTS.length - 1)) * plotW;
+        const d = Math.abs(x - sx);
+        if (d < minDist) {
+          minDist = d;
+          nearestIdx = idx;
+        }
+      });
+
+      if (nearestIdx !== null && minDist <= Math.max(28, plotW / (SPOTS.length - 1) * 0.6)) {
+        state.hoveredSpotIndex = nearestIdx;
+        drawChart();
+        renderSpotInspector();
+
+        const g = computeSpotGaps()[nearestIdx];
+        tooltip.innerHTML = `
+          <div class="font-bold text-sm mb-1.5 flex items-center justify-between border-b border-slate-700 pb-1">
+            <span>Spot ${g.spot}</span>
+            <span class="text-[11px] font-normal text-slate-300">dBm Readings</span>
+          </div>
+          <div class="space-y-1">
+            <div class="flex justify-between gap-4"><span class="text-blue-400">Watch Fixed Mean:</span><span class="font-mono font-semibold">${g.wfMean.toFixed(1)} dBm</span></div>
+            <div class="flex justify-between gap-4"><span class="text-cyan-400">Watch Fixed med5:</span><span class="font-mono font-semibold">${g.wfMed5.toFixed(1)} dBm</span></div>
+            <div class="flex justify-between gap-4"><span class="text-red-400">ESP32 Fixed Mean:</span><span class="font-mono font-semibold">${g.efMean.toFixed(1)} dBm</span></div>
+            <div class="flex justify-between gap-4"><span class="text-orange-400">ESP32 Fixed med5:</span><span class="font-mono font-semibold">${g.efMed5.toFixed(1)} dBm</span></div>
+          </div>
+          <div class="mt-2 pt-1.5 border-t border-slate-700 space-y-0.5 text-[11px]">
+            <div class="flex justify-between gap-3 text-purple-300 font-semibold">
+              <span>Mean Gap:</span><span class="font-mono">${g.meanGapAbs.toFixed(1)} dB (${g.meanDiffSigned >= 0 ? '+' : ''}${g.meanDiffSigned.toFixed(1)})</span>
+            </div>
+            <div class="flex justify-between gap-3 text-emerald-300 font-semibold">
+              <span>med5 Gap:</span><span class="font-mono">${g.med5GapAbs.toFixed(1)} dB (${g.med5DiffSigned >= 0 ? '+' : ''}${g.med5DiffSigned.toFixed(1)})</span>
+            </div>
+          </div>
+        `;
+
+        tooltip.classList.remove('hidden');
+
+        // Position tooltip inside container without clipping edges
+        const tipW = tooltip.offsetWidth || 220;
+        const tipH = tooltip.offsetHeight || 160;
+        let left = x + 14;
+        let top = y - tipH / 2;
+
+        if (left + tipW > rect.width - 10) left = x - tipW - 14;
+        if (left < 8) left = 8;
+        if (top < 8) top = 8;
+        if (top + tipH > rect.height - 8) top = rect.height - tipH - 8;
+
+        tooltip.style.left = `${left}px`;
+        tooltip.style.top = `${top}px`;
+      } else {
+        hideTooltip();
+      }
+    }
+
+    function hideTooltip() {
+      const tooltip = document.getElementById('chartTooltip');
+      if (tooltip) tooltip.classList.add('hidden');
+      if (state.hoveredSpotIndex !== null) {
+        state.hoveredSpotIndex = null;
+        drawChart();
+        renderSpotInspector();
+      }
+    }
+
+    function bindCanvasEvents() {
+      const canvas = document.getElementById('rssiCanvas');
+      if (!canvas) return;
+
+      canvas.addEventListener('mousemove', (e) => {
+        updateTooltip(e.clientX, e.clientY);
+      });
+
+      canvas.addEventListener('mouseleave', () => {
+        hideTooltip();
+      });
+
+      canvas.addEventListener('click', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const padLeft = rect.width < 480 ? 46 : 60;
+        const padRight = rect.width < 480 ? 16 : 28;
+        const plotW = Math.max(100, rect.width - padLeft - padRight);
+
+        let nearestIdx = 0;
+        let minDist = Infinity;
+        SPOTS.forEach((_, idx) => {
+          const sx = padLeft + (idx / (SPOTS.length - 1)) * plotW;
+          const d = Math.abs(x - sx);
+          if (d < minDist) {
+            minDist = d;
+            nearestIdx = idx;
+          }
+        });
+        selectSpot(nearestIdx);
+      });
+
+      canvas.addEventListener('touchstart', (e) => {
+        if (e.touches && e.touches.length > 0) {
+          const t = e.touches[0];
+          updateTooltip(t.clientX, t.clientY);
+        }
+      }, { passive: true });
+
+      canvas.addEventListener('touchmove', (e) => {
+        if (e.touches && e.touches.length > 0) {
+          const t = e.touches[0];
+          updateTooltip(t.clientX, t.clientY);
+        }
+      }, { passive: true });
+    }
+
+    function refreshAll() {
+      renderControlsState();
+      renderTrendlineEquations();
+      renderS4VsS9Comparison();
+      renderSpotInspector();
+      renderCorrelationMatrix();
+      renderRegressionSummary();
+      renderFullDatasetTable();
+      drawChart();
+    }
+
+    window.addEventListener('resize', () => {
+      drawChart();
+    });
+
+    if (window.matchMedia) {
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+        drawChart();
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      bindCanvasEvents();
+      refreshAll();
+    });
+  </script>
+</body>
+</html>
